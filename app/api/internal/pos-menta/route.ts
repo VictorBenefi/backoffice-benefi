@@ -61,6 +61,22 @@ function json(data: unknown, status = 200) {
   });
 }
 
+function validateScalar(
+  value: unknown,
+  allowedTypes: ("string" | "number" | "boolean")[]
+): void {
+  if (value === null || value === undefined) {
+    return;
+  }
+
+  if (
+    !allowedTypes.some((type) => typeof value === type) ||
+    (typeof value === "number" && !Number.isFinite(value))
+  ) {
+    throw new Error("INVALID_MENTA_FIELD");
+  }
+}
+
 function isAuthorized(request: NextRequest): boolean {
   const secret = process.env.POS_MENTA_BRIDGE_SECRET;
 
@@ -233,6 +249,38 @@ try {
     }
 
     const content = result.content.map((transaction) => {
+            for (const value of [
+        transaction.merchant_id,
+        transaction.terminal_id,
+        transaction.transaction_id,
+        transaction.operation_id,
+        transaction.serial_number,
+        transaction.operation_type,
+        transaction.payment_method,
+        transaction.currency,
+        transaction.datetime,
+        transaction.status,
+        transaction.financing,
+        transaction.acquirer,
+        transaction.operation_detail?.reference_operation_id,
+        transaction.operation_detail?.card?.card_brand,
+      ]) {
+        validateScalar(value, ["string"]);
+      }
+
+      for (const value of [
+        transaction.operation_number,
+        transaction.gross_amount,
+        transaction.installments,
+        transaction.operation_detail?.reference_operation_number,
+      ]) {
+        validateScalar(value, ["string", "number"]);
+      }
+
+      validateScalar(
+        transaction.operation_detail?.card?.is_international_card,
+        ["boolean"]
+      );
       if (
         transaction.merchant_id !== MENTA_TEST_MERCHANT_ID ||
         transaction.terminal_id !== MENTA_TEST_TERMINAL_ID
