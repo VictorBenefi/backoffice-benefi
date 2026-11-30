@@ -19,6 +19,7 @@ type MentaRequestOptions = {
     | "PATCH"
     | "DELETE";
   body?: unknown;
+  strictRedirect?: boolean;
 };
 
 type CachedToken = {
@@ -46,7 +47,8 @@ function getCredentials() {
 }
 
 async function getAccessToken(
-  forceRefresh = false
+  forceRefresh = false,
+  strictRedirect = false
 ) {
   if (
     !forceRefresh &&
@@ -73,6 +75,7 @@ const response = await fetch(
       password,
     }),
     cache: "no-store",
+    redirect: strictRedirect ? "error" : "follow",
     signal: AbortSignal.timeout(
       MENTA_REQUEST_TIMEOUT_MS
     ),
@@ -138,6 +141,7 @@ const response = await fetch(
         ? JSON.stringify(options.body)
         : undefined,
     cache: "no-store",
+    redirect: options.strictRedirect ? "error" : "follow",
     signal: AbortSignal.timeout(
       MENTA_REQUEST_TIMEOUT_MS
     ),
@@ -163,7 +167,7 @@ export async function mentaRequest<T>(
   options: MentaRequestOptions = {}
 ): Promise<T> {
   let accessToken =
-    await getAccessToken();
+    await getAccessToken(false, options.strictRedirect);
 
   let result =
     await executeRequest<T>(
@@ -178,7 +182,7 @@ export async function mentaRequest<T>(
     cachedToken = null;
 
     accessToken =
-      await getAccessToken(true);
+      await getAccessToken(true, options.strictRedirect);
 
     result =
       await executeRequest<T>(
