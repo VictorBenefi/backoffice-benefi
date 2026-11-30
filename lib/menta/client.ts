@@ -260,14 +260,82 @@ function validateMentaIntegrationRequest(
   }
 }
 
+
+async function requestMentaBridge<T>(
+  path: string
+): Promise<T> {
+  const bridgeUrl =
+    process.env.POS_MENTA_BRIDGE_URL;
+
+  const bridgeSecret =
+    process.env.POS_MENTA_BRIDGE_SECRET;
+
+  if (
+    !bridgeUrl ||
+    !bridgeSecret ||
+    !/^[a-f0-9]{64}$/.test(bridgeSecret)
+  ) {
+    throw new Error(
+      "La conexión intermediaria con MENTA no está configurada."
+    );
+  }
+
+  const url = new URL(bridgeUrl);
+
+  if (
+    url.protocol !== "https:" ||
+    url.pathname !== "/api/internal/pos-menta" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "URL del intermediario MENTA no válida."
+    );
+  }
+
+  const query = path.split("?")[1];
+
+  url.search = new URLSearchParams(query).toString();
+
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${bridgeSecret}`,
+      Accept: "application/json",
+    },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(
+      MENTA_REQUEST_TIMEOUT_MS
+    ),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `El intermediario MENTA respondió ${response.status}.`
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+
 export async function mentaRequest<T>(
   path: string,
   options: MentaRequestOptions = {}
 ): Promise<T> {
-  validateMentaIntegrationRequest(path, options);
+  
+validateMentaIntegrationRequest(path, options);
 
-  let accessToken =
-    await getAccessToken();
+if (isPosIntegrationEnvironment()) {
+  return requestMentaBridge<T>(path);
+}
+
+let accessToken =
+  await getAccessToken();
+
 
   let result =
     await executeRequest<T>(
