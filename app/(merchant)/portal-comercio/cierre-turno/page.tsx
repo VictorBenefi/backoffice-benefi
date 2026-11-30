@@ -854,14 +854,8 @@ XLSX.utils.book_append_sheet(
 
   XLSX.writeFile(
     workbook,
-    `Cierre_Turno_${dateFrom}_${timeFrom.replace(
-      ":",
-      "-"
-    )}_${dateTo}_${timeTo.replace(
-      ":",
-      "-"
-    )}.xlsx`
-  );
+    `Cierre_Turno_${dateFrom}_${timeFrom.replace(/:/g, "-")}_${dateTo}_${timeTo.replace(/:/g, "-")}.xlsx`
+);
 }
 
   return (
@@ -909,8 +903,9 @@ XLSX.utils.book_append_sheet(
                 </label>
 
                 <input
-                type="time"
-                value={timeFrom}
+                  type="time"
+                  step={1}
+                  value={timeFrom}
                 onChange={(event) =>
                     setTimeFrom(event.target.value)
                 }
@@ -940,6 +935,7 @@ XLSX.utils.book_append_sheet(
 
                 <input
                 type="time"
+                step={1}
                 value={timeTo}
                 onChange={(event) =>
                     setTimeTo(event.target.value)

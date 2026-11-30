@@ -209,11 +209,37 @@ export async function POST(request: Request) {
       );
     }
 
-    const fromDateTime =
-      `${dateFrom}T${timeFrom}:00-03:00`;
+    const timePattern =
+  /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 
-    const toDateTime =
-      `${dateTo}T${timeTo}:59.999-03:00`;
+if (
+  !timePattern.test(timeFrom) ||
+  !timePattern.test(timeTo)
+) {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "El horario seleccionado no es válido.",
+    },
+    { status: 400 }
+  );
+}
+
+const normalizedTimeFrom =
+  timeFrom.length === 5
+    ? `${timeFrom}:00`
+    : timeFrom;
+
+const normalizedTimeTo =
+  timeTo.length === 5
+    ? `${timeTo}:59`
+    : timeTo;
+
+const fromDateTime =
+  `${dateFrom}T${normalizedTimeFrom}-03:00`;
+
+const toDateTime =
+  `${dateTo}T${normalizedTimeTo}.999999-03:00`;
 
     const fromTimestamp =
       new Date(fromDateTime).getTime();
