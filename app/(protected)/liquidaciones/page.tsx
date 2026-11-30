@@ -162,6 +162,32 @@ export default function LiquidacionesPage() {
     Liquidation[]
   >([]);
 
+  const [metricsLiquidations, setMetricsLiquidations] =
+  useState<
+    Pick<
+      Liquidation,
+      | "merchant_id_benefi"
+      | "merchant_branch_id_benefi"
+      | "merchant_payment_date"
+      | "merchant_net_amount"
+      | "operation_count"
+    >[]
+  >([]);
+
+  const [page, setPage] = useState(1);
+
+  const [pagination, setPagination] = useState<{
+    page: number;
+    pageSize: number;
+    totalDays: number;
+    totalPages: number;
+    totalLiquidations: number;
+    dateFrom: string;
+    dateTo: string;
+    pageFrom: string;
+    pageTo: string;
+  } | null>(null);
+
   const [merchants, setMerchants] = useState<
     Merchant[]
   >([]);
@@ -216,6 +242,15 @@ export default function LiquidacionesPage() {
     try {
       const params = new URLSearchParams();
 
+      params.set("page", String(page));
+      if (merchantFilter) {
+        params.set("merchantId", merchantFilter);
+      }
+
+      if (branchFilter) {
+        params.set("branchId", branchFilter);
+      }
+
       if (dateFrom) {
         params.set("dateFrom", dateFrom);
       }
@@ -245,6 +280,13 @@ export default function LiquidacionesPage() {
         (data.liquidations || []) as Liquidation[]
       );
 
+      setMetricsLiquidations(
+        data.metricsLiquidations || []
+      );
+
+      setPagination(
+        data.pagination || null
+      );
       setMerchants(
         (data.merchants || []) as Merchant[]
       );
@@ -271,7 +313,13 @@ export default function LiquidacionesPage() {
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo]);
+  }, [
+  dateFrom,
+  dateTo,
+  page,
+  merchantFilter,
+  branchFilter,
+]);
 
   useEffect(() => {
     loadData();
@@ -336,6 +384,46 @@ export default function LiquidacionesPage() {
     
   ]);
 
+  const filteredMetricsLiquidations = useMemo(() => {
+  return metricsLiquidations.filter((item) => {
+    if (
+      dateFrom &&
+      item.merchant_payment_date < dateFrom
+    ) {
+      return false;
+    }
+
+    if (
+      dateTo &&
+      item.merchant_payment_date > dateTo
+    ) {
+      return false;
+    }
+
+    if (
+      merchantFilter &&
+      item.merchant_id_benefi !== merchantFilter
+    ) {
+      return false;
+    }
+
+    if (
+      branchFilter &&
+      item.merchant_branch_id_benefi !== branchFilter
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+}, [
+  metricsLiquidations,
+  dateFrom,
+  dateTo,
+  merchantFilter,
+  branchFilter,
+]);
+
   const metrics = useMemo(() => {
     const currentDate = today();
 
@@ -344,7 +432,7 @@ export default function LiquidacionesPage() {
     let operationCount = 0;
 
     const futureLiquidations =
-      filteredLiquidations
+      filteredMetricsLiquidations
         .filter(
           (item) =>
             item.merchant_payment_date >
@@ -356,7 +444,7 @@ export default function LiquidacionesPage() {
           )
         );
 
-    for (const item of filteredLiquidations) {
+    for (const item of filteredMetricsLiquidations) {
       const net = toNumber(
         item.merchant_net_amount
       );
@@ -410,9 +498,10 @@ export default function LiquidacionesPage() {
       nextDate,
       nextAmount,
     };
-  }, [filteredLiquidations]);
+  }, [filteredMetricsLiquidations]);
 
   const clearFilters = () => {
+    setPage(1);
     setDateFrom(firstDayOfMonth());
     setDateTo(lastDayOfMonth());
     setMerchantFilter("");
@@ -755,10 +844,11 @@ XLSX.utils.book_append_sheet(
             <input
               type="date"
               value={dateFrom}
-              onChange={(event) =>
-                setDateFrom(event.target.value)
-              }
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-500"
+              onChange={(event) => {
+              setPage(1);
+              setDateFrom(event.target.value);
+            }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-500"
             />
           </div>
 
@@ -770,9 +860,10 @@ XLSX.utils.book_append_sheet(
             <input
               type="date"
               value={dateTo}
-              onChange={(event) =>
-                setDateTo(event.target.value)
-              }
+              onChange={(event) => {
+                setPage(1);
+                setDateTo(event.target.value);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-500"
             />
           </div>
@@ -785,6 +876,7 @@ XLSX.utils.book_append_sheet(
             <select
               value={merchantFilter}
               onChange={(event) => {
+                setPage(1);
                 setMerchantFilter(event.target.value);
                 setBranchFilter("");
               }}
@@ -811,9 +903,10 @@ XLSX.utils.book_append_sheet(
 
             <select
               value={branchFilter}
-              onChange={(event) =>
-                setBranchFilter(event.target.value)
-              }
+              onChange={(event) => {
+                setPage(1);
+                setBranchFilter(event.target.value);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-500"
             >
               <option value="">
@@ -858,7 +951,7 @@ XLSX.utils.book_append_sheet(
           </h2>
 
           <p className="mt-1 text-sm text-slate-500">
-            {filteredLiquidations.length}{" "}
+            {pagination?.totalLiquidations ?? 0}{" "}
             liquidaciones encontradas
           </p>
         </div>
@@ -1194,11 +1287,101 @@ XLSX.utils.book_append_sheet(
                 }
               )}
             </div>
-          </>
-        )}
-            </section>
+                    </>
+          )}
 
-            {showBenefiReport && (
+          {pagination && (
+            <div className="border-t border-slate-200 px-4 py-4">
+              <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
+
+                <div className="text-center sm:text-left">
+                  <p className="text-sm font-medium text-slate-700">
+                    Mostrando{" "}
+                    {pagination.totalLiquidations === 0
+                      ? 0
+                      : (pagination.page - 1) * pagination.pageSize + 1}
+                    {" al "}
+                    {Math.min(
+                      pagination.page * pagination.pageSize,
+                      pagination.totalLiquidations
+                    )}
+                    {" de "}
+                    {pagination.totalLiquidations}
+                    {" liquidaciones"}
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    Página {pagination.page} de{" "}
+                    {pagination.totalPages}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+
+                  <button
+                    type="button"
+                    disabled={loading || page <= 1}
+                    onClick={() =>
+                      setPage((current) => current - 1)
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+
+                  {Array.from(
+                    { length: pagination.totalPages },
+                    (_, index) => index + 1
+                  )
+                    .filter(
+                      (pageNumber) =>
+                        pageNumber === 1 ||
+                        pageNumber === pagination.totalPages ||
+                        Math.abs(pageNumber - page) <= 2
+                    )
+                    .map((pageNumber) => (
+                    <button
+                      key={pageNumber}
+                      type="button"
+                      disabled={loading}
+                      aria-current={
+                        page === pageNumber
+                          ? "page"
+                          : undefined
+                      }
+                      onClick={() => setPage(pageNumber)}
+                      className={`rounded-lg border px-3 py-2 text-sm font-semibold transition disabled:opacity-60 ${
+                        page === pageNumber
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {pageNumber}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    disabled={
+                      loading ||
+                      page >= pagination.totalPages
+                    }
+                    onClick={() =>
+                      setPage((current) => current + 1)
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Siguiente
+                  </button>
+
+                </div>
+              </div>
+            </div>
+          )}
+
+        </section>
+
+        {showBenefiReport && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
                 <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
                   <div className="flex items-start justify-between gap-4">

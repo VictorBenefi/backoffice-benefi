@@ -90,6 +90,18 @@ function formatDate(value: string | null) {
 export default function PortalComercioLiquidacionesPage() {
   const [liquidations, setLiquidations] =
     useState<Liquidation[]>([]);
+  const [page, setPage] = useState(1);
+
+  const [pagination, setPagination] =
+    useState<{
+      page: number;
+      pageSize: number;
+      totalLiquidations: number;
+      totalPages: number;
+    } | null>(null);
+
+  const [exporting, setExporting] =
+    useState(false);
 
   const [merchants, setMerchants] =
     useState<Merchant[]>([]);
@@ -111,54 +123,91 @@ export default function PortalComercioLiquidacionesPage() {
     firstDayOfMonth().slice(0, 7)
   );
 
-  useEffect(() => {
-    async function loadLiquidations() {
-      setLoading(true);
-      setMessage("");
+useEffect(() => {
+  const controller = new AbortController();
 
-      try {
-        const response = await fetch(
-          "/api/portal-comercio/dashboard",
-          {
-            method: "GET",
-            cache: "no-store",
-          }
-        );
+  async function loadLiquidations() {
+    setLoading(true);
+    setMessage("");
 
-        const data = await response.json();
+    try {
+      const params = new URLSearchParams({
+        dateFrom,
+        dateTo,
+        page: String(page),
+      });
 
-        if (!response.ok || !data.ok) {
-          throw new Error(
-            data.error ||
-              "No se pudieron cargar las liquidaciones."
-          );
+      const response = await fetch(
+        `/api/portal-comercio/liquidaciones?${params.toString()}`,
+        {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
         }
+      );
 
-        setLiquidations(
-          data.liquidations || []
-        );
+      const data = await response.json();
 
-        setMerchants(
-          data.merchants || []
-        );
-      } catch (error) {
-        console.error(
-          "Error cargando liquidaciones:",
-          error
-        );
+      if (controller.signal.aborted) {
+        return;
+      }
 
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "No se pudieron cargar las liquidaciones."
+      if (!response.ok || !data.ok) {
+        throw new Error(
+          data.error ||
+            "No se pudieron cargar las liquidaciones."
         );
-      } finally {
+      }
+
+      setLiquidations(
+        data.liquidations || []
+      );
+
+      setMerchants(
+        data.merchants || []
+      );
+
+      setPagination(
+        data.pagination || null
+      );
+
+      if (
+        data.pagination &&
+        data.pagination.page !== page
+      ) {
+        setPage(data.pagination.page);
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      console.error(
+        "Error cargando liquidaciones:",
+        error
+      );
+
+      setLiquidations([]);
+      setPagination(null);
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "No se pudieron cargar las liquidaciones."
+      );
+    } finally {
+      if (!controller.signal.aborted) {
         setLoading(false);
       }
     }
+  }
 
-    loadLiquidations();
-  }, []);
+  loadLiquidations();
+
+  return () => {
+    controller.abort();
+  };
+}, [dateFrom, dateTo, page]);
 
   const filteredLiquidations =
     useMemo(() => {
@@ -210,25 +259,56 @@ export default function PortalComercioLiquidacionesPage() {
     );
   }
 
-  function exportMonthlyPDF() {
-  const [pdfYear, pdfMonthNumber] =
-    pdfMonth.split("-");
-
-  const pdfLiquidations =
-    liquidations.filter((item) =>
-      item.merchant_payment_date.startsWith(
-        `${pdfYear}-${pdfMonthNumber}`
-      )
-    );
-
-  if (pdfLiquidations.length === 0) {
-    setMessage(
-      "No hay liquidaciones para el mes seleccionado."
-    );
+  async function exportMonthlyPDF() {
+  if (exporting || !pdfMonth) {
     return;
   }
 
+  setExporting(true);
   setMessage("");
+
+  try {
+    const [pdfYear, pdfMonthNumber] =
+      pdfMonth.split("-");
+
+    const lastDay = new Date(
+      Number(pdfYear),
+      Number(pdfMonthNumber),
+      0
+    ).getDate();
+
+    const params = new URLSearchParams({
+      dateFrom: `${pdfMonth}-01`,
+      dateTo: `${pdfMonth}-${String(lastDay).padStart(2, "0")}`,
+      export: "true",
+    });
+
+    const response = await fetch(
+      `/api/portal-comercio/liquidaciones?${params.toString()}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.ok) {
+      throw new Error(
+        data.error ||
+          "No se pudieron obtener las liquidaciones del mes."
+      );
+    }
+
+    const pdfLiquidations: Liquidation[] =
+      data.liquidations || [];
+
+    if (pdfLiquidations.length === 0) {
+      setMessage(
+        "No hay liquidaciones para el mes seleccionado."
+      );
+      return;
+    }
 
   const doc = new jsPDF({
     orientation: "portrait",
@@ -468,7 +548,7 @@ const totalNet =
     ]],
 
     body: [[
-      filteredLiquidations.length,
+      pdfLiquidations.length,
       totalOperations,
       formatMoney(totalGross),
       formatMoney(totalNet),
@@ -542,7 +622,7 @@ const totalNet =
       "Neto",
     ]],
 
-    body: filteredLiquidations.map(
+    body: pdfLiquidations.map(
       (item) => [
         formatDate(
           item.merchant_payment_date
@@ -645,9 +725,23 @@ const totalNet =
   const filePeriod =
   `${pdfYear}-${pdfMonthNumber}`;
 
-  doc.save(
-    `liquidaciones-${filePeriod}.pdf`
-  );
+    doc.save(
+      `liquidaciones-${filePeriod}.pdf`
+    );
+  } catch (error) {
+    console.error(
+      "Error exportando liquidaciones:",
+      error
+    );
+
+    setMessage(
+      error instanceof Error
+        ? error.message
+        : "No se pudo generar el PDF."
+    );
+  } finally {
+    setExporting(false);
+  }
 }
 
   return (
@@ -687,9 +781,10 @@ const totalNet =
             <input
               type="date"
               value={dateFrom}
-              onChange={(event) =>
-                setDateFrom(event.target.value)
-              }
+              onChange={(event) => {
+                setDateFrom(event.target.value);
+                setPage(1);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
             />
           </div>
@@ -702,9 +797,10 @@ const totalNet =
             <input
               type="date"
               value={dateTo}
-              onChange={(event) =>
-                setDateTo(event.target.value)
-              }
+              onChange={(event) => {
+                setDateTo(event.target.value);
+                setPage(1);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
             />
           </div>
@@ -719,7 +815,7 @@ const totalNet =
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              {filteredLiquidations.length} liquidaciones encontradas
+              {pagination?.totalLiquidations ?? 0} liquidaciones encontradas
             </p>
           </div>
 
@@ -743,11 +839,11 @@ const totalNet =
               type="button"
               onClick={exportMonthlyPDF}
               disabled={
-                loading || !pdfMonth
+                loading || exporting || !pdfMonth
               }
               className="inline-flex items-center justify-center rounded-lg bg-[#1E3A5F] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#162d4a] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Exportar PDF
+              {exporting ? "Generando PDF..." : "Exportar PDF"}
             </button>
           </div>
         </div>
@@ -877,9 +973,95 @@ const totalNet =
                   )
                 )}
               </tbody>
-            </table>
+                        </table>
           </div>
         )}
+
+        {pagination && (
+          <div className="border-t border-slate-200 px-4 py-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+
+              <div className="text-sm text-slate-600">
+                <p>
+                  Mostrando{" "}
+                  {pagination.totalLiquidations === 0
+                    ? 0
+                    : (pagination.page - 1) *
+                        pagination.pageSize + 1}
+                  {" al "}
+                  {Math.min(
+                    pagination.page * pagination.pageSize,
+                    pagination.totalLiquidations
+                  )}
+                  {" de "}
+                  {pagination.totalLiquidations}
+                  {" liquidaciones"}
+                </p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Página {pagination.page} de{" "}
+                  {pagination.totalPages}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+
+                <button
+                  type="button"
+                  disabled={loading || page <= 1}
+                  onClick={() =>
+                    setPage((current) => current - 1)
+                  }
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Anterior
+                </button>
+
+                {Array.from(
+                  { length: pagination.totalPages },
+                  (_, index) => index + 1
+                )
+                  .filter(
+                    (pageNumber) =>
+                      pageNumber === 1 ||
+                      pageNumber === pagination.totalPages ||
+                      Math.abs(pageNumber - page) <= 2
+                  )
+                  .map((pageNumber) => (
+                    <button
+                      key={pageNumber}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setPage(pageNumber)}
+                      className={`rounded-lg border px-3 py-2 text-sm font-medium ${
+                        pageNumber === page
+                          ? "border-[#1E3A5F] bg-[#1E3A5F] text-white"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {pageNumber}
+                    </button>
+                  ))}
+
+                <button
+                  type="button"
+                  disabled={
+                    loading ||
+                    page >= pagination.totalPages
+                  }
+                  onClick={() =>
+                    setPage((current) => current + 1)
+                  }
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Siguiente
+                </button>
+
+              </div>
+            </div>
+          </div>
+        )}
+
       </section>
     </main>
   );

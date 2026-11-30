@@ -379,13 +379,210 @@ async function getLiquidationsByPeriod(
   return results;
 }
 
+async function getLiquidationsByPage(
+  dateFrom: string,
+  dateTo: string,
+  page: number,
+  pageSize: number,
+  merchantId: string | null,
+  branchId: string | null
+) {
+  const offset = (page - 1) * pageSize;
+
+  let query = supabase
+    .from("menta_liquidation_summary")
+    .select(LIQUIDATION_COLUMNS, {
+      count: "exact",
+    })
+    .gte("merchant_payment_date", dateFrom)
+    .lte("merchant_payment_date", dateTo);
+
+  if (merchantId) {
+    query = query.eq(
+      "merchant_id_benefi",
+      merchantId
+    );
+  }
+
+  if (branchId) {
+    query = query.eq(
+      "merchant_branch_id_benefi",
+      branchId
+    );
+  }
+
+  const { data, error, count } = await query
+    .order("merchant_payment_date", {
+      ascending: true,
+    })
+    .order("merchant_id_benefi", {
+      ascending: true,
+    })
+    .order("merchant_branch_id_benefi", {
+      ascending: true,
+      nullsFirst: true,
+    })
+    .range(offset, offset + pageSize - 1);
+
+  if (error) {
+    throw new Error(
+      `Liquidaciones paginadas: ${error.message}`
+    );
+  }
+
+  return {
+    rows: data || [],
+    total: count ?? 0,
+  };
+}
+
+async function getTransactionsByLiquidations(
+  liquidations: Array<Record<string, unknown>>
+) {
+  const transactions = [];
+  const pageSize = 500;
+
+  for (const liquidation of liquidations) {
+    let offset = 0;
+
+    while (true) {
+      let query = supabase
+        .from("menta_transactions")
+        .select(TRANSACTION_COLUMNS)
+        .eq("status", "APPROVED")
+        .eq(
+          "merchant_payment_date",
+          liquidation.merchant_payment_date
+        );
+
+      if (liquidation.merchant_id_benefi == null) {
+        query = query.is(
+          "merchant_id_benefi",
+          null
+        );
+      } else {
+        query = query.eq(
+          "merchant_id_benefi",
+          liquidation.merchant_id_benefi
+        );
+      }
+
+      if (liquidation.merchant_branch_id_benefi == null) {
+        query = query.is(
+          "merchant_branch_id_benefi",
+          null
+        );
+      } else {
+        query = query.eq(
+          "merchant_branch_id_benefi",
+          liquidation.merchant_branch_id_benefi
+        );
+      }
+
+      const { data, error } = await query
+        .order("id", {
+          ascending: true,
+        })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) {
+        throw new Error(
+          `Operaciones de liquidación: ${error.message}`
+        );
+      }
+
+      const rows = data || [];
+
+      transactions.push(...rows);
+
+      if (rows.length < pageSize) {
+        break;
+      }
+
+      offset += pageSize;
+    }
+  }
+
+  return transactions;
+}
+
+async function getLiquidationMetricsByPeriod(
+  dateFrom: string,
+  dateTo: string
+) {
+  const results = [];
+  const pageSize = 500;
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("menta_liquidation_summary")
+      .select(`
+        merchant_id_benefi,
+        merchant_branch_id_benefi,
+        merchant_payment_date,
+        merchant_net_amount,
+        operation_count
+      `)
+      .gte("merchant_payment_date", dateFrom)
+      .lte("merchant_payment_date", dateTo)
+      .order("merchant_payment_date", {
+        ascending: true,
+      })
+      .order("merchant_id_benefi", {
+        ascending: true,
+      })
+      .order("merchant_branch_id_benefi", {
+        ascending: true,
+        nullsFirst: true,
+      })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) {
+      throw new Error(
+        `Resumen de liquidaciones: ${error.message}`
+      );
+    }
+
+    const rows = data || [];
+
+    results.push(...rows);
+
+    if (rows.length < pageSize) {
+      break;
+    }
+
+    offset += pageSize;
+  }
+
+  return results;
+}
+
 export async function GET(request: Request) {
   try {
 
     const { searchParams } = new URL(request.url);
-
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
+
+    const pageParam = searchParams.get("page");
+    const page = pageParam === null ? null : Number(pageParam);
+    const pageSize = 25;
+    const merchantId = searchParams.get("merchantId");
+    const branchId = searchParams.get("branchId");
+
+    if (
+      page !== null &&
+      (!Number.isSafeInteger(page) || page < 1)
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Número de página inválido.",
+        },
+        { status: 400 }
+      );
+    }
 
     const validDate = (value: string | null) => {
       if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -449,6 +646,56 @@ export async function GET(request: Request) {
       );
     }
 
+const millisecondsPerDay = 24 * 60 * 60 * 1000;
+
+const periodStart = new Date(`${from}T00:00:00Z`);
+const periodEnd = new Date(`${to}T00:00:00Z`);
+
+const totalDays =
+  Math.floor(
+    (periodEnd.getTime() - periodStart.getTime()) /
+      millisecondsPerDay
+  ) + 1;
+
+const paginatedResult =
+  page !== null
+    ? await getLiquidationsByPage(
+        from,
+        to,
+        page,
+        pageSize,
+        merchantId,
+        branchId
+      )
+    : null;
+
+const totalLiquidations =
+  paginatedResult?.total ?? 0;
+
+const totalPages = Math.max(
+  1,
+  Math.ceil(totalLiquidations / pageSize)
+);
+
+if (page !== null && page > totalPages) {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "La página solicitada no existe.",
+    },
+    { status: 400 }
+  );
+}
+
+const pageFrom =
+  paginatedResult?.rows[0]?.merchant_payment_date
+  ?? from;
+
+const pageTo =
+  paginatedResult?.rows[
+    paginatedResult.rows.length - 1
+  ]?.merchant_payment_date ?? to;
+
     const inicioConsulta = performance.now();
     const [
       liquidationsResult,
@@ -456,8 +703,11 @@ export async function GET(request: Request) {
       branchesResult,
       paymentCostsResult,
       transactionsResult,
-    ] = await Promise.all([
-      getLiquidationsByPeriod(from, to),
+      metricsResult,
+      ] = await Promise.all([
+      paginatedResult
+      ? Promise.resolve(paginatedResult.rows)
+      : getLiquidationsByPeriod(from, to),
 
       supabase
         .from("merchants")
@@ -494,7 +744,15 @@ export async function GET(request: Request) {
         ascending: false,
       }),
 
-      getTransactionsByPeriod(from, to),
+      paginatedResult
+      ? getTransactionsByLiquidations(
+          paginatedResult.rows
+        )
+      : getTransactionsByPeriod(from, to),
+
+      page !== null
+        ? getLiquidationMetricsByPeriod(from, to)
+        : Promise.resolve(null),
     ]);
     console.log(
       "[Liquidaciones] Consultas Supabase:",
@@ -613,19 +871,35 @@ const liquidationsWithEconomics =
 
 
     return NextResponse.json({
-      ok: true,
+    ok: true,
 
-      liquidations: liquidationsWithEconomics,
+    liquidations: liquidationsWithEconomics,
 
-      merchants:
-        merchantsResult.data || [],
+    metricsLiquidations:
+      metricsResult ?? liquidationsWithEconomics,
 
-      branches:
-        branchesResult.data || [],
+    pagination: {
+      page,
+      pageSize,
+      totalDays,
+      totalPages,
+      totalLiquidations:
+        paginatedResult?.total ?? liquidationsData.length,
+      dateFrom: from,
+      dateTo: to,
+      pageFrom,
+      pageTo,
+    },
 
-      paymentCosts:
-        paymentCostsResult.data || [],
-    });
+    merchants:
+      merchantsResult.data || [],
+
+    branches:
+      branchesResult.data || [],
+
+    paymentCosts:
+      paymentCostsResult.data || [],
+  });
   } catch (error) {
     console.error(
       "Error cargando liquidaciones:",
